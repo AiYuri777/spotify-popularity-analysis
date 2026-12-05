@@ -1,0 +1,710 @@
+---
+title: "spotify-popularity-analysis"
+output: pdf_document
+date: "2025-10-22"
+---
+First clean the data, remove not used columns.
+
+```{r, include=FALSE}
+# install.packages("leaps")
+# install.packages("car")
+library(readr)
+library(tidyverse)
+library(ggplot2)
+library(kableExtra)
+library(car)
+library(MASS)
+library(leaps)
+
+
+music <- read_csv("Spotify Tracks Dataset.csv") %>% drop_na() %>% filter(popularity > 0)
+
+music$explicit <- as.factor(music$explicit)
+music$mode <- as.factor(music$mode)
+
+```
+
+Fit in a linear model.
+
+```{r, echo=FALSE}
+set.seed(718)
+music_model <- lm(popularity ~ duration_ms + explicit + danceability + energy + loudness + mode +
+                    speechiness + acousticness + instrumentalness + liveness + valence + 
+                    tempo, data = music)
+
+Y <- music$popularity
+X <- model.matrix(music_model) # Design Matrix
+```
+
+Check assumptions: 
+
+Pair plot
+
+```{r}
+X_plot <- as.data.frame(X[, -1])
+
+X_plot$popularity <- Y
+pairs(X_plot,
+      main = "Pair Plot for Spotify Music Dataset",
+      col = "aquamarine3")
+```
+
+Fitted Plots
+
+```{r, echo=FALSE}
+y_hat <- fitted(music_model)
+e_hat <- resid(music_model)
+
+par(mfrow = c(1, 2))
+plot(x = y_hat, y = Y, main = "Response vs Fitted", xlab = "Fitted", ylab = "Responses", 
+     col = "lightsalmon")
+plot(x = y_hat, y = e_hat, main = "Residuals vs Fitted", xlab = "Fitted", ylab = "Residuals",
+     col = "steelblue2")
+```
+
+Residual Plots
+
+```{r}
+par(mfrow = c(2, 2))
+plot(x = music$duration_ms, y = e_hat, main = "Residual vs Duration(X1)", 
+     xlab = "Duration(X1)", ylab = "Residuals", col = "rosybrown2")
+plot(x = music$explicit, y = e_hat, main = "Residual vs Explicit(X2)", 
+     xlab = "Explicit(X2)", ylab = "Residuals", col = "thistle3")
+plot(x = music$danceability, y = e_hat, main = "Residual vs Danceability(X3)", 
+     xlab = "Danceability(X3)", ylab = "Residuals", col = "mistyrose2")
+plot(x = music$energy, y = e_hat, main = "Residual vs Energy(X4)", 
+     xlab = "Energy(X4)", ylab = "Residuals", col = "pink2")
+```
+
+```{r}
+par(mfrow = c(2, 2))
+plot(x = music$loudness, y = e_hat, main = "Residual vs Loundness(X5)", 
+     xlab = "Loundness(X5)", ylab = "Residuals", col = "skyblue")
+plot(x = music$mode, y = e_hat, main = "Residual vs Mode(X6)", 
+     xlab = "Mode(X6)", ylab = "Residuals", col = "lightsteelblue")
+plot(x = music$speechiness, y = e_hat, main = "Residual vs Speechniness(X7)", 
+     xlab = "Speechniness(X7)", ylab = "Residuals", col = "cyan3")
+plot(x = music$acousticness, y = e_hat, main = "Residual vs Acousticness(X8)", 
+     xlab = "Acousticness(X8)", ylab = "Residuals", col = "darkslategray3")
+```
+
+```{r}
+par(mfrow = c(2, 2))
+plot(x = music$instrumentalness, y = e_hat, main = "Residual vs Instrumentalness(X9)", 
+     xlab = "Instrumentalness(X9)", ylab = "Residuals", col = "peachpuff")
+plot(x = music$liveness, y = e_hat, main = "Residual vs Liveness(X10)", 
+     xlab = "Liveness(X10)", ylab = "Residuals", col = "burlywood2")
+plot(x = music$valence, y = e_hat, main = "Residual vs Valence(X11)", 
+     xlab = "Valence(X11)", ylab = "Residuals", col = "lemonchiffon2")
+plot(x = music$tempo, y = e_hat, main = "Residual vs Tempo(X11)", 
+     xlab = "Tempo(X11)", ylab = "Residuals", col = "khaki2")
+```
+
+Histogram and Q-Q plot
+
+```{r}
+par(mfrow=c(1,2))
+hist(e_hat, xlab = "Residuals", main = "Histogram of Residuals", col = "indianred3")
+qqnorm(e_hat,
+       main = "QQ-Plot of Residuals", 
+       col = "orange1", )
+qqline(e_hat, col = "salmon3", lwd = 2)
+```
+
+Summary table
+
+```{r}
+hat_beta <- coef(music_model)
+music_summary <- summary(music_model)
+std_errors <- music_summary$coefficients[, "Std. Error"]
+p_values <- music_summary$coefficients[, "Pr(>|t|)"]
+
+conf <- confint(music_model)
+
+summary_table <- data.frame(
+  EstimatedCoefficient = hat_beta,
+  StdError = std_errors,
+  ConfLow = conf[,1],
+  ConfHigh = conf[,2],
+  PValue = p_values) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 4)))
+
+summary_table %>%
+  kable(caption = "Preliminary Linear Model of Music Popularity") %>%
+  kable_styling(full_width = FALSE, position = "center")
+```
+
+We will first apply transformations to our model to reduce violations of assumptions. We decide to apply a square root transformation and a box-cox transformation of Y. 
+
+```{r}
+p <- powerTransform(cbind(music[, 6:7]))
+summary(p)
+```
+
+The optimal $\lambda=4/5$. Then we need to check whether our transformations indeed improve the model.
+
+```{r}
+bc_pop <- music$popularity^4/5
+music$ln_duration <- log(music$duration_ms)
+bc_model <- lm(
+  bc_pop ~ ln_duration + explicit + danceability + energy + loudness +
+    mode + speechiness + acousticness + instrumentalness +
+    liveness + valence + tempo,
+  data = music
+)
+
+sqrt_pop <- sqrt(music$popularity)
+sqrt_model <- lm(
+  sqrt_pop ~ ln_duration + explicit + danceability + energy + loudness +
+    mode + speechiness + acousticness + instrumentalness +
+    liveness + valence + tempo,
+  data = music
+)
+```
+
+Then we will test whether violations of assumptions have been improved by these transformations.
+
+```{r}
+y_hat1 <- fitted(bc_model)
+e_hat1 <- resid(bc_model)
+y_hat2 <- fitted(sqrt_model)
+e_hat2 <- resid(sqrt_model)
+
+par(mfrow = c(2, 2))
+plot(x = y_hat1, y = bc_pop, main = "Response vs Fitted (Box-Cox)", xlab = "Fitted", ylab = "Responses", 
+     col = "lightsalmon")
+plot(x = y_hat1, y = e_hat1, main = "Residuals vs Fitted (Box-Cox)", xlab = "Fitted", ylab = "Residuals",
+     col = "steelblue2")
+plot(x = y_hat2, y = sqrt_pop, main = "Response vs Fitted (Square Root)", xlab = "Fitted", ylab = "Responses", 
+     col = "lightsalmon")
+plot(x = y_hat2, y = e_hat2, main = "Residuals vs Fitted (Square Root)", xlab = "Fitted", ylab = "Residuals",
+     col = "steelblue2")
+```
+
+Plots for exports:
+```{r}
+png(filename = "residuals_vs_fitted.png", width = 1000, height = 300)
+
+par(mfrow = c(1, 3))
+plot(x = y_hat, y = e_hat, main = "Fig.1. Residuals vs Fitted(Original)", xlab = "Fitted", ylab = "Residuals",
+     col = "steelblue2")
+
+plot(x = y_hat1, y = e_hat1, main = "Fig.2. Residuals vs Fitted (Box-Cox: y^(4/5) ln(duration) used)", xlab = "Fitted", ylab = "Residuals",
+     col = "steelblue2")
+
+plot(x = y_hat2, y = e_hat2, main = "Fig.3. Residuals vs Fitted (Square Root: sqrt(y) ln(duration) used)", xlab = "Fitted", ylab = "Residuals",
+     col = "steelblue2")
+
+dev.off()
+```
+
+
+```{r}
+png(filename = "qq_plot.png", width = 900, height = 300)
+
+par(mfrow=c(1,3))
+qqnorm(e_hat, main="Fig.4.QQ-Plot(Original)")
+qqline(e_hat)
+qqnorm(e_hat1, main="Fig.5.QQ-Plot(Box-Cox: y^(4/5) ln(duration) used)")
+qqline(e_hat1)
+qqnorm(e_hat2, main="Fig.6. QQ-Plot (Square Root: sqrt(y) ln(duration) used)")
+qqline(e_hat2)
+
+dev.off()
+```
+
+
+```{r}
+summary(sqrt_model)
+```
+
+From t-tests, we see that acousticness, liveness and tempo have Pr(\>\|t\|) greater than 0.05, we can apply Partial F-Test to see whether we can remove all acousticness, liveness and tempo.
+
+```{r}
+removed_model <- lm(
+  sqrt_pop ~ ln_duration + explicit + danceability + energy + loudness + mode + 
+    speechiness + instrumentalness + valence, data = music)
+anova(removed_model, sqrt_model)
+
+```
+Since the p-value is 27.46%, we may drop all of them. After removing these not statistically significant terms, we will see if any of interaction term may be included.
+
+Check for multicollinearity:
+```{r}
+vif_vals <- vif(removed_model)
+vif_vals
+```
+All VIF values were between 1.0 and 3.2, which indicates weak to moderate correlation among predictors. No VIF exceeded the common cutoff of 5, so there is no evidence of severe multicollinearity.
+
+
+For binary predictor mode:
+
+```{r, fig.width=8, fig.height=10}
+major <- music[music$mode == 1, ]
+minor <- music[music$mode == 0, ]
+
+par(mfrow=c(4,2))
+
+# duration
+plot(music$popularity ~ ln_duration, xlab="ln_Duration", ylab="Popularity", type="n")
+lines(lowess(major$popularity ~ major$ln_duration), col="steelblue3", lwd=2)
+lines(lowess(minor$popularity ~ minor$ln_duration), col="indianred3", lwd=2)
+
+# danceability
+plot(music$popularity ~ music$danceability, xlab="Danceability", ylab="Popularity", type="n")
+lines(lowess(major$popularity ~ major$danceability), col="steelblue3", lwd=2)
+lines(lowess(minor$popularity ~ minor$danceability), col="indianred3", lwd=2)
+
+# energy
+plot(music$popularity ~ music$energy, xlab="Energy", ylab="Popularity", type="n")
+lines(lowess(major$popularity ~ major$energy), col="steelblue3", lwd=2)
+lines(lowess(minor$popularity ~ minor$energy), col="indianred3", lwd=2)
+
+# loudness
+plot(music$popularity ~ music$loudness, xlab="Loudness", ylab="Popularity", type="n")
+lines(lowess(major$popularity ~ major$loudness), col="steelblue3", lwd=2)
+lines(lowess(minor$popularity ~ minor$loudness), col="indianred3", lwd=2)
+
+# speechiness
+plot(music$popularity ~ music$speechiness, xlab="Speechiness", ylab="Popularity", type="n")
+lines(lowess(major$popularity ~ major$speechiness), col="steelblue3", lwd=2)
+lines(lowess(minor$popularity ~ minor$speechiness), col="indianred3", lwd=2)
+
+# instrumentalness
+plot(music$popularity ~ music$instrumentalness, xlab="Instrumentalness", ylab="Popularity", type="n")
+lines(lowess(major$popularity ~ major$instrumentalness), col="steelblue3", lwd=2)
+lines(lowess(minor$popularity ~ minor$instrumentalness), col="indianred3", lwd=2)
+
+# valence
+plot(music$popularity ~ music$valence, xlab="Valence", ylab="Popularity", type="n")
+lines(lowess(major$popularity ~ major$valence), col="steelblue3", lwd=2)
+lines(lowess(minor$popularity ~ minor$valence), col="indianred3", lwd=2)
+```
+
+For binary predictor explicit:
+
+```{r, fig.width=8, fig.height=10}
+explicit_T <- music[music$explicit == "TRUE", ]
+explicit_F <- music[music$explicit == "FALSE", ]
+
+par(mfrow=c(4,2))
+
+# ln_duration
+plot(music$popularity ~ ln_duration, xlab="ln_Duration", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$ln_duration), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$ln_duration), col="indianred3", lwd=2)
+
+# danceability
+plot(music$popularity ~ music$danceability, xlab="Danceability", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$danceability), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$danceability), col="indianred3", lwd=2)
+
+# energy
+plot(music$popularity ~ music$energy, xlab="Energy", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$energy), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$energy), col="indianred3", lwd=2)
+
+# loudness
+plot(music$popularity ~ music$loudness, xlab="Loudness", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$loudness), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$loudness), col="indianred3", lwd=2)
+
+# speechiness
+plot(music$popularity ~ music$speechiness, xlab="Speechiness", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$speechiness), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$speechiness), col="indianred3", lwd=2)
+
+# instrumentalness
+plot(music$popularity ~ music$instrumentalness, xlab="Instrumentalness", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$instrumentalness), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$instrumentalness), col="indianred3", lwd=2)
+
+# valence
+plot(music$popularity ~ music$valence, xlab="Valence", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$valence), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$valence), col="indianred3", lwd=2)
+```
+
+Unlike for mode, almost all plots for them show crossings all different patterns when interacting with explicit true and false. So we will first add all of these interaction terms, then use anova, t-test and partial F-test to see if any of them are really needed.
+
+Export plots
+```{r}
+png(filename = "Interactions.png", width = 600, height = 600)
+
+par(mfrow=c(2,2))
+# ln_duration
+plot(music$popularity ~ ln_duration, main = "Fig.7. Popularity by ln(duration)", xlab="ln(duration)", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$ln_duration), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$ln_duration), col="indianred3", lwd=2)
+
+# energy
+plot(music$popularity ~ music$energy, main = "Fig.8. Popularity by Energy", xlab="Energy", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$energy), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$energy), col="indianred3", lwd=2)
+
+# loudness
+plot(music$popularity ~ music$loudness, main = "Fig.9. Popularity by Loudness", xlab="Loudness", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$loudness), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$loudness), col="indianred3", lwd=2)
+
+# valence
+plot(music$popularity ~ music$valence, main = "Fig.10. Popularity by Valence", xlab="Valence", ylab="Popularity", type="n")
+lines(lowess(explicit_T$popularity ~ explicit_T$valence), col="steelblue3", lwd=2)
+lines(lowess(explicit_F$popularity ~ explicit_F$valence), col="indianred3", lwd=2)
+
+dev.off()
+```
+
+
+```{r}
+model_interact <- lm(sqrt_pop ~ ln_duration*explicit + danceability*explicit + energy*explicit + loudness*explicit + mode + speechiness +
+                       instrumentalness*explicit + explicit*valence, data = music)
+
+summary(model_interact)
+```
+
+As usual by looking at the summary table, we first see the anova test p-value of \<2.2e-16 proves at least one coefficient in our model works. Then by Pr(\>\|t\|), we believe interaction terms explicitTRUE:danceability and explicitTRUE:instrumentalness, and explicit may be dropped.
+
+```{r}
+reduced_int_model <- update(model_interact, . ~ . - explicit:danceability - explicit:instrumentalness - explicit)
+ 
+anova(reduced_int_model, model_interact)
+```
+Since the p-value is 17.19%, we confirm both the three terms can be removed. We now have our best model from manual selection.
+
+```{r}
+model1 <- reduced_int_model #model without going through selection tools
+summary(model1)
+```
+Now every variables in the model are statistically significant.
+
+Check assumptions:
+
+```{r}
+y_hat3 <- fitted(model1)
+e_hat3 <- resid(model1)
+
+par(mfrow = c(1, 2))
+plot(x = y_hat3, y = bc_pop, main = "Response vs Fitted (Box-Cox)", xlab = "Fitted", ylab = "Responses", 
+     col = "lightsalmon")
+plot(x = y_hat3, y = e_hat3, main = "Residuals vs Fitted (Box-Cox)", xlab = "Fitted", ylab = "Residuals",
+     col = "steelblue2")
+```
+```{r}
+qqnorm(e_hat3, main="y")
+qqline(e_hat3)
+```
+
+Problematic Points:
+
+```{r}
+n <- nrow(music)
+p <- length(coef(model1)) - 1
+
+# Standardized Residuals
+std_res <- rstandard(model1)
+
+# Leverage (Hat Values)
+lev <- hatvalues(model1)
+
+# Cook’s Distance
+cook <- cooks.distance(model1)
+
+# DFFITS
+dff <- dffits(model1)
+
+# DFBETAS
+dfb <- dfbetas(model1)
+
+# Cutoff Values
+
+cutoff_cook <- qf(0.5, p+1, n - p - 1)            # Cook’s D cutoff
+cutoff_dffits <- 2 * sqrt((p+1) / n)              # DFFITS cutoff
+cutoff_dfbetas <- 2 / sqrt(n)                     # DFBETAS cutoff
+cutoff_lev <- 2 * (p+1) / n                       # Leverage cutoff
+```
+No outliers, no observation is influential by Cook's Distance. By the number of omitted entreis(8478 vs 3540 vs 2052), leverage points are most prevalent in my model. Since Cook's Distance say no influential points, we do not have influential observations.
+
+
+Plots:
+
+```{r}
+par(mfrow=c(2,2))
+
+# Standardized residuals
+plot(std_res, pch=20, col="skyblue",
+     main="Standardized Residuals", ylab="Residuals")
+abline(h=c(-3,3), col="black", lty=3)
+
+# Leverage
+plot(lev, pch=20, col="cyan3",
+     main="Leverage Values", ylab="Leverage")
+abline(h=cutoff_lev, col="black", lty=3)
+
+# Cook’s distance
+plot(cook, pch=20, col="rosybrown2",
+     main="Cook's Distance", ylab="Cook's D")
+abline(h=cutoff_cook, col="black", lty=3)
+
+# DFFITS
+plot(dff, pch=20, col="peachpuff2",
+     main="DFFITS", ylab="DFFITS")
+abline(h=c(cutoff_dffits, -cutoff_dffits), col="black", lty=3)
+
+```
+
+Based on diagnostic measures (standardized residuals, leverage, Cook’s distance, DFFITS, and DFBETAS), the model does not show evidence of influential or problematic observations.
+
+Even though thousands of points exceed the very small numerical cutoffs produced by n ≈ 98,000, none meaningfully affect the fitted regression. Cook’s distances are below 1, DFFITS are far below ±0.5, and leverage values are extremely small.
+
+Therefore, no data points need removal, and the model diagnostics support that the fitted model is stable.
+
+
+Model Selection using likelihood after transformation:
+
+
+```{r}
+d <- music[,-c(1:5,7,11,20:21)] #subset the data
+d$sqrt_pop <- sqrt(d$popularity)
+d$popularity <- NULL
+names(d)
+```
+```{r}
+# store the adjusted R^2, AIC, and BIC for model1, the one without selection tools
+criteria1 <- c(summary(model1)$adj.r.squared, extractAIC(model1, k=2)[2], extractAIC(model1, k=log(nrow(d)))[2])
+```
+
+backward AIC
+```{r}
+stepAIC(lm(sqrt_pop ~ . + explicit:ln_duration + explicit:energy + explicit:loudness + explicit:valence, data=d),
+        scope=list(lower=lm(sqrt_pop ~ 1, data=d)),
+        direction = "backward", k=2)
+```
+```{r}
+# create the best model from backward AIC selection
+model2 <- lm(formula = sqrt_pop ~ explicit + danceability + energy + loudness + 
+    mode + speechiness + acousticness + instrumentalness + valence + 
+    tempo + ln_duration + explicit:ln_duration + explicit:energy + 
+    explicit:loudness + explicit:valence, data = d)
+
+# store the adjusted R^2, AIC, and BIC for model2
+criteria2 <- c(summary(model2)$adj.r.squared, extractAIC(model2, k=2)[2], extractAIC(model2, k=log(nrow(d)))[2])
+```
+
+forward BIC
+```{r, eval=F}
+start <- lm(sqrt_pop ~1, data = d)
+upper <- lm(sqrt_pop ~ . + explicit:ln_duration + explicit:energy + explicit:loudness + explicit:valence, data=d)
+
+stepAIC(start,
+        scope=list(lower=start, upper = upper),
+        direction = "forward", k=log(nrow(d)))
+```
+```{r}
+# create the best model from forward BIC selection
+model3 <- lm(formula = sqrt_pop ~ instrumentalness + speechiness + valence + 
+    explicit + danceability + energy + loudness + ln_duration + 
+    explicit:energy + valence:explicit, data = d)
+
+# store the adjusted R^2, AIC, and BIC for model3
+criteria3 <- c(summary(model3)$adj.r.squared, extractAIC(model3, k=2)[2], extractAIC(model3, k=log(nrow(d)))[2])
+```
+
+All Possible Subsets Selection
+```{r}
+d$explicit_ln_duration <- as.numeric(d$explicit) * d$ln_duration
+d$explicit_energy      <- as.numeric(d$explicit) * d$energy
+d$explicit_loudness    <- as.numeric(d$explicit) * d$loudness
+d$explicit_valence     <- as.numeric(d$explicit) * d$valence
+
+best <- regsubsets(sqrt_pop ~ ., data = d, nbest=1, nvmax=15)
+summary(best)
+```
+Since AIC has 15 predictors, BIC has 10 predictors, we consider predictors of 10-15 from all possible subsets selection
+
+```{r}
+# 10 predictors
+model10 <- lm(formula = sqrt_pop ~ danceability + energy + speechiness + instrumentalness + valence + ln_duration + explicit_ln_duration + explicit_energy + explicit_loudness + explicit_valence, data = d)
+
+# store the adjusted R^2, AIC, and BIC for model10
+criteria10 <- c(summary(model10)$adj.r.squared, extractAIC(model10, k=2)[2], extractAIC(model10, k=log(nrow(d)))[2])
+```
+
+```{r}
+# 11 predictors
+model11 <- lm(formula = sqrt_pop ~ danceability + energy + mode + speechiness + instrumentalness + valence + ln_duration + explicit_ln_duration + explicit_energy + explicit_loudness + explicit_valence, data = d)
+
+# store the adjusted R^2, AIC, and BIC for model12
+criteria11 <- c(summary(model11)$adj.r.squared, extractAIC(model11, k=2)[2], extractAIC(model11, k=log(nrow(d)))[2])
+```
+
+```{r}
+# 12 predictors
+model12 <- lm(formula = sqrt_pop ~ danceability + energy + mode + speechiness + acousticness + instrumentalness + valence + ln_duration + explicit_ln_duration + explicit_energy + explicit_loudness + explicit_valence, data = d)
+
+# store the adjusted R^2, AIC, and BIC for model12
+criteria12 <- c(summary(model12)$adj.r.squared, extractAIC(model12, k=2)[2], extractAIC(model12, k=log(nrow(d)))[2])
+```
+
+```{r}
+# 13 predictors
+model13 <- lm(formula = sqrt_pop ~ danceability + energy + mode + speechiness + acousticness + instrumentalness + valence + tempo + ln_duration + explicit_ln_duration + explicit_energy + explicit_loudness + explicit_valence, data = d)
+
+# store the adjusted R^2, AIC, and BIC for model13
+criteria13 <- c(summary(model13)$adj.r.squared, extractAIC(model13, k=2)[2], extractAIC(model13, k=log(nrow(d)))[2])
+```
+
+```{r}
+# 14 predictors
+model14 <- lm(formula = sqrt_pop ~ danceability + energy + mode + speechiness + acousticness + instrumentalness + liveness + valence + tempo + ln_duration + explicit_ln_duration + explicit_energy + explicit_loudness + explicit_valence, data = d)
+
+# store the adjusted R^2, AIC, and BIC for model14
+criteria14 <- c(summary(model14)$adj.r.squared, extractAIC(model14, k=2)[2], extractAIC(model14, k=log(nrow(d)))[2])
+```
+
+```{r}
+# 15 predictors
+model15 <- lm(formula = sqrt_pop ~ explicit + danceability + energy + mode + speechiness + acousticness + instrumentalness + liveness + valence + tempo + ln_duration + explicit_ln_duration + explicit_energy + explicit_loudness + explicit_valence, data = d)
+
+# store the adjusted R^2, AIC, and BIC for model15
+criteria15 <- c(summary(model15)$adj.r.squared, extractAIC(model15, k=2)[2], extractAIC(model15, k=log(nrow(d)))[2])
+```
+Comparing the criteria, all models have same AIC, BIC, and our manual selected model has only approximately 0.0001 difference in adjusted R^2 than the best model, so the automated best model are not materially better, we use our manual selected model as final model.
+
+
+Export Model_Comparison table
+```{r}
+install.packages("gridExtra")  # if not already installed
+library(gridExtra)
+library(grid)
+
+model_comparison <- data.frame(
+  Model = paste0("Model ", 1:9),
+  Adj_R2 = c(criteria1[1], criteria2[1], criteria3[1], criteria10[1],
+             criteria11[1], criteria12[1], criteria13[1], criteria14[1], criteria15[1]),
+  AIC    = c(criteria1[2], criteria2[2], criteria3[2], criteria10[2],
+             criteria11[2], criteria12[2], criteria13[2], criteria14[2], 
+             criteria15[2]),
+  BIC    = c(criteria1[3], criteria2[3], criteria3[3], criteria10[3],
+  criteria11[3], criteria12[3], criteria13[3], criteria14[3], criteria15[3])
+)
+
+# Round values for readability
+model_comparison$Adj_R2 <- round(model_comparison$Adj_R2, 4)
+model_comparison$AIC <- round(model_comparison$AIC, 0)
+model_comparison$BIC <- round(model_comparison$BIC, 0)
+
+model_comparison
+
+table_grob <- tableGrob(model_comparison)
+# Save table as PNG
+png("model_comparison.png", width = 600, height = 450, res = 150)  
+grid.draw(table_grob)
+dev.off()  
+
+```
+Export Coefficient Table for Final Model
+```{r}
+install.packages("broom")
+library(broom)
+install.packages("dplyr")  
+library(dplyr)
+
+coef_table <- tidy(model1)  # creates a dataframe with estimates, SE, t, p
+
+# round values for clarity
+coef_table <- coef_table %>%
+  dplyr::mutate(across(c(estimate, std.error, statistic, p.value), ~round(., 3)))
+
+coef_table
+
+table2 <- tableGrob(coef_table)
+# Save table as PNG
+png("Coefficients.png", width = 900, height = 700, res = 150)  
+grid.draw(table2)
+dev.off()  
+
+```
+
+
+
+
+Model Validation
+
+Training data
+```{r}
+s <- sample(1:nrow(music), size = 0.8*nrow(music), replace = FALSE)
+
+train <- d[s, ]
+test  <- d[-s, ]
+
+mod_train <- lm(sqrt_pop ~ ln_duration*explicit + danceability + energy*explicit + loudness*explicit + mode + speechiness + instrumentalness + explicit*valence - explicit, data = train)
+
+mod_test <- lm(sqrt_pop ~ ln_duration*explicit + danceability + energy*explicit + loudness*explicit + mode + speechiness + instrumentalness + explicit*valence - explicit, data = test)
+
+summary(mod_train)
+summary(mod_test)
+
+summary(mod_train)$coefficients[,4]
+summary(mod_test)$coefficients[,4]
+```
+
+
+```{r}
+# compute fitted values for the training data
+pred_train <- predict(mod_train, newdata = train)
+
+# compute fitted values for the test data
+pred_test <- predict(mod_train, newdata = test)
+
+# compute mse in training data
+mse_train <- mean((train$sqrt_pop - pred_train)^2)
+
+# compute mse in test data
+mse_test <- mean((test$sqrt_pop - pred_test)^2)
+
+print(mse_train)
+print(mse_test)
+```
+
+```{r}
+summary(mod_train)$adj.r.squared
+summary(mod_test)$adj.r.squared
+
+train_vif <- vif(mod_train)
+test_vif  <- vif(mod_test)
+
+train_vif
+test_vif
+
+```
+The MSEs, adjusted R^2, and VIFs are really similar, and MSEs are relatively small. The numbers of significant predictors are different in the two models. 1 insignificant vs 2 insignificant predictors and they don't overlap. Only mode and explicitTRUE:loudness are not within 2 SE.
+
+Conclusion: 
+Model generalizes well: MSE and adjusted R² show good consistency.
+Most predictors are stable, except mode and explicitTRUE:loudness, which may need caution in interpretation.
+Differences in significance are minor and likely due to sampling variability.
+Multicollinearity is not an issue.
+
+The model is valid for prediction, but treat mode and explicitTRUE:loudness effects with caution, which may be dataset-sensitive.
+
+Export table of scale of variables
+```{r}
+predictors <- music %>%
+select(popularity, duration_ms, danceability, energy, loudness,
+speechiness, instrumentalness, valence)
+
+# Create summary table
+summary_table <- data.frame(
+  Mean = sapply(predictors, function(x) if(is.numeric(x)) mean(x, na.rm = TRUE) else NA),
+  SD = sapply(predictors, function(x) if(is.numeric(x)) sd(x, na.rm = TRUE) else NA),
+  Min = sapply(predictors, function(x) if(is.numeric(x)) min(x, na.rm = TRUE) else NA),
+  Max = sapply(predictors, function(x) if(is.numeric(x)) max(x, na.rm = TRUE) else NA))
+
+table3 <- tableGrob(summary_table)
+# Save table as PNG
+png("Summary.png", width = 1000, height = 400, res = 150)  
+grid.draw(table3)
+dev.off()  
+
+```
